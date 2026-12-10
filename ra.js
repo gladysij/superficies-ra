@@ -75,7 +75,8 @@ function recorta(m, eje, k, signo) {
   return {P,N,T};
 }
 
-function pieza(color, textura) { return {pos:[],nor:[],uv:[],idx:[],color,textura}; }
+/* mat: nombre de un material de MAT */
+function pieza(mat) { return {pos:[],nor:[],uv:[],idx:[],mat}; }
 
 /* Tubo a lo largo de una curva plana; b es la normal de su plano */
 function tubo(g, pts, cerrada, r, b, lados=8) {
@@ -112,75 +113,157 @@ function letra(g, eje, p, alto, r, vista) {
   for (const t of LETRAS[eje]) tubo(g, t.map(([a,b])=>[0,1,2].map(d=>p[d]+alto*(a*der[d]+b*arr[d]))), false, r, n, 6);
 }
 
+const lin=h=>[1,3,5].map(i=>{const c=parseInt(h.slice(i,i+2),16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
+const E3=[[1,0,0],[0,1,0],[0,0,1]];
+
+/* ---------- Materiales: color, a (opacidad), ru (rugosidad), luz (brillo propio), barniz ---------- */
+const MAT={
+  vidrio:{color:'#ffffff',a:.84,ru:.38,barniz:.25,textura:true},
+  opaca:{color:'#ffffff',ru:.38,barniz:.25,textura:true},
+  malla:{color:'#eaf8ff',a:.2,ru:.9},
+  borde:{color:'#eaf8ff',a:.6,ru:.6},
+  curva:{color:'#ff1f6b',ru:.6,luz:.25},
+  halo:{color:'#ff1f6b',a:.25,ru:1,luz:.15},
+  blanca:{color:'#ffffff',ru:.6,luz:.35},
+  haloBlanco:{color:'#ffffff',a:.22,ru:1,luz:.15},
+  panel:{color:'#cfefff',a:.08,ru:1},
+  marco:{color:'#cfefff',a:.75,ru:.4,luz:.2},
+  tangente:{color:'#ffb31a',a:.55,ru:.6,luz:.1},
+  bordeTangente:{color:'#ffc94d',ru:.5,luz:.2},
+  punto:{color:'#0b1a26',ru:.4},
+  x:{color:'#ff6b6b',ru:.5,luz:.1}, y:{color:'#4cd98a',ru:.5,luz:.1}, z:{color:'#5fb8ff',ru:.5,luz:.1},
+};
+
 /* ---------- Armar el modelo 3D (formato GLB) ---------- */
 let pngDegradado=null;
 function degradado() {
   if (pngDegradado) return pngDegradado;
-  const c=document.createElement('canvas'); c.width=4; c.height=256;
-  const x=c.getContext('2d'), g=x.createLinearGradient(0,0,0,256);
-  g.addColorStop(0,'#f2e9b8'); g.addColorStop(.45,'#5fb8b2'); g.addColorStop(1,'#0c4a5e');
-  x.fillStyle=g; x.fillRect(0,0,4,256);
-  const s=atob(c.toDataURL('image/png').split(',')[1]);
-  return pngDegradado=Uint8Array.from(s,t=>t.charCodeAt(0));
+  const c=document.createElement('canvas'); c.width=4; c.height=512;
+  const x=c.getContext('2d'), g=x.createLinearGradient(0,0,0,512);
+  [[0,'#ffd84a'],[.2,'#b9ec8e'],[.4,'#3fdcc8'],[.6,'#2f9bf2'],[.8,'#4d4be6'],[1,'#7a2bd0']].forEach(([t,h])=>g.addColorStop(t,h));
+  x.fillStyle=g; x.fillRect(0,0,4,512);
+  return pngDegradado=Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]),t=>t.charCodeAt(0));
 }
 
-function glb(piezas, escala) {
-  const trozos=[], vistas=[], acc=[], mallas=[], mats=[]; let pos=0;
+/* ejes: rango de los ejes. Dos vértices sueltos en sus extremos dan el mismo centro a todas las piezas;
+   así el visor dibuja las transparentes en el orden de la lista */
+function glb(piezas, escala, ejes) {
+  const extremos=[ejes.map(e=>e[0]),ejes.map(e=>e[1])];
+  const trozos=[], vistas=[], acc=[], mats=[], prims=[]; let pos=0;
   const agrega=(u8,target)=>{ const pad=(4-pos%4)%4; if(pad){trozos.push(new Uint8Array(pad));pos+=pad;} vistas.push({buffer:0,byteOffset:pos,byteLength:u8.length,...(target?{target}:{})}); trozos.push(u8); pos+=u8.length; return vistas.length-1; };
-  const acceso=(arr,tipo,comp,target,extra={})=>{ acc.push({bufferView:agrega(new Uint8Array(arr.buffer),target),componentType:comp,count:arr.length/{SCALAR:1,VEC2:2,VEC3:3}[tipo],type:tipo,...extra}); return acc.length-1; };
+  const acceso=(arr,type,componentType,target,extra)=>{ acc.push({bufferView:agrega(new Uint8Array(arr.buffer),target),componentType,count:arr.length/{SCALAR:1,VEC2:2,VEC3:3}[type],type,...extra}); return acc.length-1; };
   const img=agrega(degradado());
-  const prims=[];
   for (const g of piezas) {
     if (!g.idx.length) continue;
-    const gl=p=>[p[0],p[2],-p[1]], P=new Float32Array(g.pos.flatMap(p=>gl(p).map(t=>t*escala))), N=new Float32Array(g.nor.flatMap(p=>gl(p)));
-    const mn=[1/0,1/0,1/0], mx=[-1/0,-1/0,-1/0];
-    for (let i=0;i<P.length;i++) { mn[i%3]=Math.min(mn[i%3],P[i]); mx[i%3]=Math.max(mx[i%3],P[i]); }
+    const q=MAT[g.mat], col=lin(q.color), gl=p=>[p[0],p[2],-p[1]];
+    /* lo que no cambia al mover los controles se convierte una sola vez */
+    if (!g.lista) {
+      const P=new Float32Array([...g.pos,...extremos].flatMap(p=>gl(p).map(t=>t*escala))), mn=[1/0,1/0,1/0], mx=[-1/0,-1/0,-1/0];
+      P.forEach((t,i)=>{ mn[i%3]=Math.min(mn[i%3],t); mx[i%3]=Math.max(mx[i%3],t); });
+      g.lista={P,mn,mx,N:new Float32Array([...g.nor,E3[2],E3[2]].flatMap(gl)),U:q.textura?new Float32Array([...g.uv,[0,0],[0,0]].flat()):null,I:new Uint32Array(g.idx)};
+    }
+    const {P,N,U,I,mn,mx}=g.lista;
     const at={POSITION:acceso(P,'VEC3',5126,34962,{min:mn,max:mx}),NORMAL:acceso(N,'VEC3',5126,34962)};
-    if (g.textura) at.TEXCOORD_0=acceso(new Float32Array(g.uv.flat()),'VEC2',5126,34962);
-    mats.push({doubleSided:!g.textura,...(g.alfa?{alphaMode:'BLEND'}:{}),pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.65,baseColorFactor:[...g.color,g.alfa||1],...(g.textura?{baseColorTexture:{index:0}}:{})}});
-    prims.push({attributes:at,indices:acceso(new Uint32Array(g.idx),'SCALAR',5125,34963),material:mats.length-1});
+    if (q.textura) at.TEXCOORD_0=acceso(U,'VEC2',5126,34962);
+    const mat={doubleSided:!q.textura,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:q.ru,baseColorFactor:[...col,q.a||1],...(q.textura?{baseColorTexture:{index:0}}:{})}};
+    if (q.a) mat.alphaMode='BLEND';
+    if (q.luz) mat.emissiveFactor=col.map(t=>t*q.luz);
+    if (q.textura) { mat.emissiveFactor=[.16,.16,.16]; mat.emissiveTexture={index:0}; }
+    if (q.barniz) mat.extensions={KHR_materials_clearcoat:{clearcoatFactor:q.barniz,clearcoatRoughnessFactor:.06}};
+    mats.push(mat);
+    prims.push({attributes:at,indices:acceso(I,'SCALAR',5125,34963),material:mats.length-1});
   }
-  mallas.push({primitives:prims});
   const bin=(pos+3)&~3;
-  const json={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:mallas,materials:mats,accessors:acc,bufferViews:vistas,buffers:[{byteLength:bin}],
+  const json={asset:{version:'2.0'},extensionsUsed:['KHR_materials_clearcoat'],scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:prims}],materials:mats,accessors:acc,bufferViews:vistas,buffers:[{byteLength:bin}],
     images:[{bufferView:img,mimeType:'image/png'}],samplers:[{wrapS:33071,wrapT:33071}],textures:[{source:0,sampler:0}]};
-  let j=new TextEncoder().encode(JSON.stringify(json)); const jl=(j.length+3)&~3;
-  const out=new Uint8Array(12+8+jl+8+bin), dv=new DataView(out.buffer); out.fill(32,20,20+jl);
-  dv.setUint32(0,0x46546C67,true); dv.setUint32(4,2,true); dv.setUint32(8,out.length,true);
-  dv.setUint32(12,jl,true); dv.setUint32(16,0x4E4F534A,true); out.set(j,20);
-  dv.setUint32(20+jl,bin,true); dv.setUint32(24+jl,0x004E4942,true);
-  let o=28+jl; for (const t of trozos) { out.set(t,o); o+=t.length; }
+  const j=new TextEncoder().encode(JSON.stringify(json)), jl=(j.length+3)&~3, out=new Uint8Array(28+jl+bin), dv=new DataView(out.buffer);
+  out.fill(32,20,20+jl);
+  [[0,0x46546C67],[4,2],[8,out.length],[12,jl],[16,0x4E4F534A],[20+jl,bin],[24+jl,0x004E4942]].forEach(([o,t])=>dv.setUint32(o,t,true));
+  out.set(j,20); let o=28+jl; for (const t of trozos) { out.set(t,o); o+=t.length; }
   return new Blob([out],{type:'model/gltf-binary'});
 }
 
-const lin=h=>[1,3,5].map(i=>{const c=parseInt(h.slice(i,i+2),16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
-const E3=[[1,0,0],[0,1,0],[0,0,1]];
-
-/* Superficie m coloreada por altura; m0 es la superficie completa (da el rango de alturas) */
-function piezaSuperficie(m, m0, color) {
-  const g=pieza(color,true), zs=m0.P.map(p=>p[2]), z0=Math.min(...zs), z1=Math.max(...zs), n=m.P.length;
-  for (const sg of [1,-1]) m.P.forEach((p,i)=>{ g.pos.push(p); g.nor.push(m.N[i].map(t=>sg*t)); g.uv.push([.5,1-(p[2]-z0)/(z1-z0)]); });
-  for (const t of m.T) g.idx.push(t[0],t[1],t[2], n+t[0],n+t[2],n+t[1]);
-  return g;
+/* ---------- Superficie, malla fina y contorno ---------- */
+/* Normal del plano que contiene a la curva */
+function planoDe(pts) {
+  const n=pts.length-1, a=resta(pts[Math.round(n/3)],pts[0]), b=resta(pts[Math.round(2*n/3)],pts[0]), c=cruz(a,b);
+  if (largo(c)>1e-6) return unit(c);
+  const u=unit(largo(b)>1e-6?b:a);
+  return unit(cruz(u,Math.abs(u[2])>.9?E3[0]:E3[2]));
+}
+/* Líneas de la malla y del contorno. s.xy: la malla sigue x constante e y constante; si no, los parámetros de la superficie */
+function lineas(s) {
+  if (s.lineas) return s.lineas;
+  const red=[], orilla=[];
+  const pon=(donde,pts,cerrada)=>{ if (pts.some(p=>largo(resta(p,pts[0]))>1e-6)) donde.push({pts,cerrada,b:planoDe(pts)}); };
+  if (s.xy) for (const e of [0,1]) {
+    const cs=s.malla.P.map(p=>p[e]), lo=Math.min(...cs), hi=Math.max(...cs), n=Math.round((hi-lo)/(s.paso||.3));
+    for (let i=1;i<n;i++) for (const c of seccion(s.malla,e,lo+(hi-lo)*i/n)) red.push({pts:c.pts,cerrada:c.cerrada,b:E3[e]});
+  }
+  for (const q of s.parches) {
+    const A=t=>q.a[0]+(q.a[1]-q.a[0])*t, B=t=>q.b[0]+(q.b[1]-q.b[0])*t, M=72;
+    const conA=t=>{ const c=[]; for (let j=0;j<(q.cierra?M:M+1);j++) c.push(q.f(A(t),B(j/M))); return c; };
+    const conB=t=>{ const c=[]; for (let i=0;i<=48;i++) c.push(q.f(A(i/48),B(t))); return c; };
+    if (!s.xy) {
+      for (let i=1;i<10;i++) pon(red,conA(i/10),q.cierra);
+      const nb=q.cierra?24:10; for (let j=q.cierra?0:1;j<nb;j++) pon(red,conB(j/nb),false);
+    }
+    for (const t of [0,1]) { pon(orilla,conA(t),q.cierra); if (!q.cierra) pon(orilla,conB(t),false); }
+  }
+  return s.lineas={red,orilla};
+}
+/* Parte de una línea que queda del lado que no se quita */
+function recortaLinea(l, f) {
+  if (!f) return [l];
+  const pts=l.cerrada?[...l.pts,l.pts[0]]:l.pts, d=pts.map(p=>f.signo*(p[f.eje]-f.k)), out=[]; let act=[];
+  if (d.every(t=>t<=0)) return [l];
+  const cierra=()=>{ if (act.length>1) out.push({pts:act,cerrada:false,b:l.b}); act=[]; };
+  pts.forEach((p,i)=>{
+    if (i && (d[i]<=0)!==(d[i-1]<=0)) { const w=d[i-1]/(d[i-1]-d[i]), c=p.map((t,j)=>pts[i-1][j]+w*(t-pts[i-1][j])); act.push(c); if (d[i]>0) cierra(); }
+    if (d[i]<=0) act.push(p);
+  });
+  cierra();
+  return out;
+}
+/* Piezas de la superficie; f={eje,k,signo} quita la parte con signo*(coordenada - k) > 0 */
+function piezasSuperficie(s, r, f, mat='vidrio') {
+  if (!f && s.fijas && s.fijas[mat]) return s.fijas[mat];
+  const m0=s.malla||(s.malla=malla(s)), m=f?recorta(m0,f.eje,f.k,f.signo):m0;
+  const zs=m0.P.map(p=>p[2]), z0=Math.min(...zs), z1=Math.max(...zs);
+  /* cada cara va por separado, así la transparencia se ve bien por ambos lados */
+  const cara=sg=>{ const g=pieza(mat);
+    m.P.forEach((p,i)=>{ g.pos.push(p); g.nor.push(m.N[i].map(t=>sg*t)); g.uv.push([.5,1-(p[2]-z0)/(z1-z0)]); });
+    m.T.forEach(t=>g.idx.push(...(sg>0?t:[t[0],t[2],t[1]]))); return g; };
+  let trazos=f?null:s.trazos;
+  if (!trazos) {
+    const L=lineas(s), red=pieza('malla'), borde=pieza('borde');
+    for (const l of L.red) for (const q of recortaLinea(l,f)) tubo(red,q.pts,q.cerrada,r*.26,q.b,6);
+    for (const l of L.orilla) for (const q of recortaLinea(l,f)) tubo(borde,q.pts,q.cerrada,r*.5,q.b,6);
+    trazos=[borde,red]; if (!f) s.trazos=trazos;
+  }
+  const piezas=[trazos[0],cara(-1),cara(1),trazos[1]];
+  if (!f) (s.fijas=s.fijas||{})[mat]=piezas;
+  return piezas;
 }
 
 /* Ejes X, Y, Z con flecha y letra; vista: plano que se mira de frente, o -1 */
 function piezasEjes(ejes, escala, r, vista) {
-  return ['#c0392b','#2e8b57','#2c5fb3'].map((col,e)=>{
-    const g=pieza(lin(col)), [a,b]=ejes[e], d=E3[e], al=.018/escala;
-    tubo(g,[d.map(t=>t*a),d.map(t=>t*(b-al*.8))],false,r*.75,E3[(e+1)%3]);
-    cono(g,d.map(t=>t*b),d,al,.006/escala);
-    letra(g,e,d.map(t=>t*(b+.016/escala)),.013/escala,r*.6,vista);
+  return ['x','y','z'].map((n,e)=>{
+    const g=pieza(n), [a,b]=ejes[e], d=E3[e], al=.016/escala;
+    tubo(g,[d.map(t=>t*a),d.map(t=>t*(b-al*.8))],false,r*.55,E3[(e+1)%3]);
+    cono(g,d.map(t=>t*b),d,al,.005/escala);
+    letra(g,e,d.map(t=>t*(b+.016/escala)),.013/escala,r*.55,vista);
     return g;
   });
 }
 
-/* Contorno del plano coordenada[eje] = k */
-function piezaMarco(ejes, eje, k, r) {
-  const g=pieza(lin('#f2a65a')), [e,f]=[0,1,2].filter(t=>t!==eje), [A,B]=ejes[e].map(t=>t*.94), [C,D]=ejes[f].map(t=>t*.94);
-  const P=(x,y)=>{const p=[0,0,0];p[eje]=k;p[e]=x;p[f]=y;return p;};
-  tubo(g,[P(A,C),P(B,C),P(B,D),P(A,D)],true,r,E3[eje]);
-  return g;
+/* Plano coordenada[eje] = k: lámina muy transparente y contorno */
+function piezasPlano(ejes, eje, k, r) {
+  const marco=pieza('marco'), panel=pieza('panel'), [e,f]=[0,1,2].filter(t=>t!==eje), [A,B]=ejes[e].map(t=>t*.94), [C,D]=ejes[f].map(t=>t*.94);
+  const P=(x,y)=>{const p=[0,0,0];p[eje]=k;p[e]=x;p[f]=y;return p;}, esq=[P(A,C),P(B,C),P(B,D),P(A,D)];
+  tubo(marco,esq,true,r,E3[eje]);
+  panel.pos=esq; panel.nor=esq.map(()=>E3[eje]); panel.idx=[0,1,2,0,2,3];
+  return [panel,marco];
 }
 
 function bola(g, c, r) {

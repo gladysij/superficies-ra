@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1a26">
 <title>Superficies cuádricas en realidad aumentada</title>
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
-<link rel="stylesheet" href="estilo.css?v=2">
-<script src="ra.js?v=2"></script>
+<link rel="stylesheet" href="estilo.css?v=3">
+<script src="ra.js?v=3"></script>
 </head>
 <body>
 <main>
@@ -19,13 +20,13 @@
   <div class="cols">
     <div>
       <model-viewer id="mv" ar ar-modes="webxr quick-look" ar-placement="floor" ar-scale="auto"
-        camera-controls touch-action="pan-y" shadow-intensity="0.7" tone-mapping="neutral" interaction-prompt="none"
+        camera-controls touch-action="pan-y" shadow-intensity="0.9" shadow-softness="1" exposure="1.05" tone-mapping="neutral" interaction-prompt="none"
         camera-orbit="128deg 68deg auto" min-camera-orbit="auto 0deg auto" max-camera-orbit="auto 180deg auto"
         alt="Superficie cuádrica en tres dimensiones">
         <button slot="ar-button" id="botonAR">Ver sobre mi mesa</button>
       </model-viewer>
       <div class="controles">
-        <div class="ejes"><span><b style="background:#c0392b"></b>eje X</span><span><b style="background:#2e8b57"></b>eje Y</span><span><b style="background:#2c5fb3"></b>eje Z</span></div>
+        <div class="ejes"><span><b style="background:#ff6b6b"></b>eje X</span><span><b style="background:#4cd98a"></b>eje Y</span><span><b style="background:#5fb8ff"></b>eje Z</span></div>
         <div class="fila" id="cortes" role="group" aria-label="Plano de corte">
           <button data-corte="-1">Sin corte</button>
           <button data-corte="2">Plano <span class="mat"><i>z</i> = <i>k</i></span></button>
@@ -133,15 +134,15 @@ function modelo(s, corte, k, varias, frente, parte) {
   const m = s.malla || (s.malla=malla(s));
   const escala=.34/Math.max(...s.ejes.map(([a,b])=>b-a)), r=.0022/escala;
   /* se quita la parte que queda delante de quien mira: z > k, y < k o x > k */
-  const mm=parte&&corte>=0&&!varias?recorta(m,corte,k,corte===1?-1:1):m;
-  const piezas=[piezaSuperficie(mm,m,corte<0?[1,1,1]:[.82,.82,.82]), ...piezasEjes(s.ejes,escala,r,frente?corte:-1)];
+  const f=parte&&corte>=0&&!varias?{eje:corte,k,signo:corte===1?-1:1}:null;
+  const piezas=[...piezasEjes(s.ejes,escala,r,frente?corte:-1), ...piezasSuperficie(s,r,f)];
   if (corte>=0) {
-    const g=pieza(lin('#e8590c')), [a,b]=s.k[corte], ks=varias?[0,1,2,3,4,5,6].map(i=>a+(b-a)*i/6):[];
-    for (const q of ks) for (const c of seccion(m,corte,q)) tubo(g,c.pts,c.cerrada,r*.8,E3[corte]);
-    for (const c of seccion(m,corte,k)) tubo(g,c.pts,c.cerrada,r*1.35,E3[corte]);
-    piezas.push(g, piezaMarco(s.ejes,corte,k,r*.55));
+    const g=pieza('curva'), halo=pieza('halo'), [a,b]=s.k[corte], ks=varias?[0,1,2,3,4,5,6].map(i=>a+(b-a)*i/6):[];
+    for (const q of ks) for (const c of seccion(m,corte,q)) tubo(g,c.pts,c.cerrada,r*.7,E3[corte]);
+    for (const c of seccion(m,corte,k)) { tubo(g,c.pts,c.cerrada,r*1.1,E3[corte],10); tubo(halo,c.pts,c.cerrada,r*2.6,E3[corte],12); }
+    piezas.push(...piezasPlano(s.ejes,corte,k,r*.4), halo, g);
   }
-  return glb(piezas,escala);
+  return glb(piezas,escala,s.ejes);
 }
 
 /* ---------- Página ---------- */

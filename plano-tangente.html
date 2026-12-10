@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1a26">
 <title>Plano tangente en realidad aumentada</title>
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
-<link rel="stylesheet" href="estilo.css?v=2">
-<script src="ra.js?v=2"></script>
+<link rel="stylesheet" href="estilo.css?v=3">
+<script src="ra.js?v=3"></script>
 </head>
 <body>
 <main>
@@ -19,13 +20,13 @@
   <div class="cols">
     <div>
       <model-viewer id="mv" ar ar-modes="webxr quick-look" ar-placement="floor" ar-scale="auto"
-        camera-controls touch-action="pan-y" shadow-intensity="0.7" tone-mapping="neutral" interaction-prompt="none"
+        camera-controls touch-action="pan-y" shadow-intensity="0.9" shadow-softness="1" exposure="1.05" tone-mapping="neutral" interaction-prompt="none"
         camera-orbit="128deg 68deg auto" min-camera-orbit="auto 0deg auto" max-camera-orbit="auto 180deg auto"
         alt="Gráfico de una función de dos variables">
         <button slot="ar-button" id="botonAR">Ver sobre mi mesa</button>
       </model-viewer>
       <div class="controles">
-        <div class="ejes"><span><b style="background:#c0392b"></b>eje X</span><span><b style="background:#2e8b57"></b>eje Y</span><span><b style="background:#2c5fb3"></b>eje Z</span></div>
+        <div class="ejes"><span><b style="background:#ff6b6b"></b>eje X</span><span><b style="background:#4cd98a"></b>eje Y</span><span><b style="background:#5fb8ff"></b>eje Z</span></div>
         <div class="fila" id="modos" role="group" aria-label="Qué mostrar">
           <button data-modo="sup">Solo el punto</button>
           <button data-modo="x">Derivada respecto de <span class="mat"><i>x</i></span></button>
@@ -65,8 +66,8 @@
         <h2>Con la superficie en tu mesa</h2>
         <ol>
           <li>Elige un punto, toca «Plano tangente» y luego «Ver sobre mi mesa».</li>
-          <li>Camina hasta quedar de frente al eje Y, con el eje X hacia tu derecha: la inclinación que ves en la recta naranja es la derivada respecto de <span class="mat"><i>x</i></span>.</li>
-          <li>Ahora ponte de frente al eje X, con el eje Y hacia tu derecha: la inclinación de la recta morada es la derivada respecto de <span class="mat"><i>y</i></span>.</li>
+          <li>Camina hasta quedar de frente al eje Y, con el eje X hacia tu derecha: la inclinación que ves en la recta rosada es la derivada respecto de <span class="mat"><i>x</i></span>.</li>
+          <li>Ahora ponte de frente al eje X, con el eje Y hacia tu derecha: la inclinación de la recta blanca es la derivada respecto de <span class="mat"><i>y</i></span>.</li>
         </ol>
       </section>
     </div>
@@ -109,35 +110,36 @@ const F=[
    reto:`Lleva el punto al origen y elige «Derivada respecto de x». ¿Por qué ahí no hay plano tangente?`,
    resp:`Con ${v('y')} = 0 la curva es ${v('z')} = |${v('x')}|, que tiene una punta: la pendiente es −1 por un lado y 1 por el otro. La derivada parcial no existe, así que la función no es diferenciable en el origen.` },
 ];
+F.forEach(s=>{ s.xy=true; s.paso=s.ejes[0][1]>4?.5:.3; });
 F.forEach(s=>s.grad=p=>{ const a=s.px(p[0],p[1]), b=s.py(p[0],p[1]); return a===null?[0,0,0]:[-a,-b,1]; });
 
 /* ---------- Modelo 3D ---------- */
-const NARANJO='#e8590c', MORADO='#7b2cbf';
 function modelo() {
   const s=F[est.s], {a,b,modo}=est, m=s.malla||(s.malla=malla(s));
   const escala=.34/Math.max(...s.ejes.map(([p,q])=>q-p)), r=.0022/escala;
   const P=[a,b,s.f(a,b)], fx=s.px(a,b), fy=s.py(a,b), eje=modo==='x'?1:modo==='y'?0:-1;
-  const mm=est.frente&&eje>=0?recorta(m,eje,eje===1?b:a,eje===1?-1:1):m;
-  const piezas=[piezaSuperficie(mm,m,modo==='sup'?[1,1,1]:[.82,.82,.82]), ...piezasEjes(s.ejes,escala,r,est.frente?eje:-1)];
+  const f=est.frente&&eje>=0?{eje,k:eje===1?b:a,signo:eje===1?-1:1}:null;
+  /* con el plano tangente la superficie va opaca, para que se note qué queda delante y qué detrás */
+  const piezas=[...piezasEjes(s.ejes,escala,r,est.frente?eje:-1), ...piezasSuperficie(s,r,f,modo==='plano'?'opaca':'vidrio')];
   const largoRecta=.075/escala, mueve=(d,t)=>P.map((p,i)=>p+t*d[i]);
-  const trazo=(e,k,pend,color)=>{
-    const g=pieza(lin(color));
+  const trazo=(e,k,pend,mat,matHalo)=>{
+    const g=pieza(mat), halo=pieza(matHalo);
     for (const c of seccion(m,e,k)) tubo(g,c.pts,c.cerrada,r*.9,E3[e]);
-    if (pend!==null) { const d=unit(e===1?[1,0,pend]:[0,1,pend]); tubo(g,[mueve(d,-largoRecta),mueve(d,largoRecta)],false,r*1.5,E3[e]); }
-    piezas.push(g);
+    if (pend!==null) { const d=unit(e===1?[1,0,pend]:[0,1,pend]); const q=[mueve(d,-largoRecta),mueve(d,largoRecta)]; tubo(g,q,false,r*1.3,E3[e],10); tubo(halo,q,false,r*2.6,E3[e],12); }
+    piezas.push(halo,g);
   };
-  if (modo==='x'||modo==='plano') trazo(1,b,fx,NARANJO);
-  if (modo==='y'||modo==='plano') trazo(0,a,fy,MORADO);
-  if (eje>=0) piezas.push(piezaMarco(s.ejes,eje,eje===1?b:a,r*.55));
+  if (modo==='x'||modo==='plano') trazo(1,b,fx,'curva','halo');
+  if (modo==='y'||modo==='plano') trazo(0,a,fy,'blanca','haloBlanco');
+  if (eje>=0) piezas.push(...piezasPlano(s.ejes,eje,eje===1?b:a,r*.4));
   if (modo==='plano' && fx!==null) {
     const u=unit([1,0,fx]), w=unit([0,1,fy]), n=unit([-fx,-fy,1]), L=largoRecta;
     const q=[[-L,-L],[L,-L],[L,L],[-L,L]].map(([x,y])=>P.map((p,i)=>p+x*u[i]+y*w[i]));
-    const g=pieza(lin('#ffd43b')); g.alfa=.62; g.pos=q; g.nor=q.map(()=>n); g.idx=[0,1,2,0,2,3];
-    const borde=pieza(lin('#b58900')); tubo(borde,q,true,r*.6,n);
+    const g=pieza('tangente'); g.pos=q; g.nor=q.map(()=>n); g.idx=[0,1,2,0,2,3];
+    const borde=pieza('bordeTangente'); tubo(borde,q,true,r*.6,n);
     piezas.push(borde,g);
   }
-  const g=pieza(lin('#14262f')); bola(g,P,r*3); piezas.push(g);
-  return glb(piezas,escala);
+  const g=pieza('punto'); bola(g,P,r*3); piezas.push(g);
+  return glb(piezas,escala,s.ejes);
 }
 
 /* ---------- Página ---------- */
@@ -170,8 +172,8 @@ function panel() {
   $('filaFrente').hidden=eje()<0; $('frente').setAttribute('aria-pressed',est.frente);
   const curva=(l,k,ec,color)=>`Curva con <span class="mat">${v(l)} = ${num(k)}</span>: <span class="mat" style="color:${color}">${ec}</span>`;
   const noHay=s.px(a,b)===null;
-  $('lectura').innerHTML = est.modo==='x' ? curva('y',b,s.cx(b),'#c24a08')+(noHay?'. No tiene recta tangente en este punto.':'')
-    : est.modo==='y' ? curva('x',a,s.cy(a),MORADO)+(noHay?'. No tiene recta tangente en este punto.':'')
+  $('lectura').innerHTML = est.modo==='x' ? curva('y',b,s.cx(b),'var(--corte)')+(noHay?'. No tiene recta tangente en este punto.':'')
+    : est.modo==='y' ? curva('x',a,s.cy(a),'var(--tinta)')+(noHay?'. No tiene recta tangente en este punto.':'')
     : est.modo==='plano' && noHay ? 'En este punto no hay plano tangente.'
     : `Altura en el punto: <span class="mat">${v('f')}(${num(a)}; ${num(b)}) ${ig(z)}</span>`;
   $('ecPlano').innerHTML=ecuacionPlano();
