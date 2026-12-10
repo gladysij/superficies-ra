@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secciones de superficies con GeoGebra</title>
+<link rel="stylesheet" href="estilo.css?v=3">
+<script src="https://www.geogebra.org/apps/deployggb.js"></script>
+<style>
+#marco { width:100%; height:520px; background:#fff; border-radius:14px; overflow:hidden; }
+#formulario { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:14px 0; }
+#formulario input { flex:1; min-width:200px; min-height:44px; font:inherit; color:inherit; background:var(--papel); border:1px solid var(--linea); border-radius:8px; padding:6px 12px; }
+code { color:var(--corte); white-space:nowrap; }
+@media (max-width:800px) { #marco { height:56vh; } }
+</style>
+</head>
+<body>
+<main>
+  <nav aria-label="Actividades"><a href="index.html">1. Secciones</a><a href="plano-tangente.html">2. Plano tangente</a><a href="ejemplo-geogebra.html" aria-current="page">3. GeoGebra</a></nav>
+  <h1>Secciones de superficies con GeoGebra</h1>
+  <p class="curso">Cálculo Multivariables. Elige una superficie o escribe su ecuación, y córtala con un plano.</p>
+  <div class="fila" id="superficies" role="group" aria-label="Elegir superficie"></div>
+  <form id="formulario">
+    <label for="ec">Ecuación:</label>
+    <input id="ec" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button>Graficar</button>
+  </form>
+  <p class="aviso" id="aviso" role="status">Cargando GeoGebra…</p>
+  <div class="cols">
+    <div>
+      <div id="marco"><div id="ggb"></div></div>
+      <div class="controles">
+        <div class="fila" id="cortes" role="group" aria-label="Plano de corte">
+          <button data-c="">Sin corte</button>
+          <button data-c="z">Plano <span class="mat"><i>z</i> = <i>k</i></span></button>
+          <button data-c="y">Plano <span class="mat"><i>y</i> = <i>k</i></span></button>
+          <button data-c="x">Plano <span class="mat"><i>x</i> = <i>k</i></span></button>
+        </div>
+        <div class="corte" id="panel" hidden>
+          <label class="k"><span>Mover el plano</span><input type="range" id="k" min="-3" max="3" step="0.25" value="1"><output id="kv" class="mat"></output></label>
+          <div class="fila"><button id="frente" type="button">Mirar de frente</button><button id="perspectiva" type="button">Volver a la vista inicial</button></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <section>
+        <h2>Para explorar</h2>
+        <ol>
+          <li>Antes de cortar la superficie, anticipa qué curva se obtiene con cada plano.</li>
+          <li>Mueve el plano y comprueba tu respuesta.</li>
+          <li>¿Para qué valores de <span class="mat"><i>k</i></span> cambia el tipo de curva?</li>
+        </ol>
+      </section>
+      <section>
+        <h2>En realidad aumentada</h2>
+        <ol>
+          <li>Instala la aplicación «GeoGebra Calculadora 3D» en el celular.</li>
+          <li>Escribe estas tres líneas:<br><code id="l1"></code><br><code id="l2"></code><br><code id="l3"></code></li>
+          <li>Toca el botón «AR» y apunta la cámara hacia la mesa.</li>
+        </ol>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+const S = [
+  ['Elipsoide','x^2/4 + y^2 + z^2/9 = 1'],
+  ['Hiperboloide de una hoja','x^2 + y^2 - z^2 = 1'],
+  ['Hiperboloide de dos hojas','z^2 - x^2 - y^2 = 1'],
+  ['Paraboloide elíptico','z = x^2/4 + y^2'],
+  ['Paraboloide hiperbólico','z = y^2 - x^2'],
+  ['Cono','x^2 + y^2 - z^2 = 0'],
+];
+const $ = id => document.getElementById(id);
+let api = null, eje = '', ecuacion = '';
+
+function marca() {
+  document.querySelectorAll('#superficies button').forEach((b,i) => b.setAttribute('aria-pressed', S[i][1] === ecuacion));
+  document.querySelectorAll('#cortes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === eje));
+  const k = $('k').value;
+  $('panel').hidden = !eje;
+  $('kv').innerHTML = `<i>${eje}</i> = ${k.replace('-','−').replace('.',',')}`;
+  $('l1').textContent = 'S: ' + ecuacion;
+  $('l2').textContent = `P: ${eje||'z'} = ${k}`;
+  $('l3').textContent = 'Interseca(P, S)';
+}
+function corta() {
+  ['c','P'].forEach(o => api.deleteObject(o));
+  if (eje) {
+    api.setValue('k', +$('k').value);
+    api.evalCommand(`P: ${eje} = k`);
+    api.setColor('P', 245, 200, 66); api.setFilling('P', .25); api.setLabelVisible('P', false);
+    api.evalCommand('c = Intersect(P, S)');
+    const hay = api.exists('c');
+    if (hay) { api.setColor('c', 214, 30, 90); api.setLineThickness('c', 10); api.setLabelVisible('c', false); }
+    $('aviso').textContent = hay ? '' : 'GeoGebra no puede calcular la sección de esta superficie; mira dónde la corta el plano.';
+  } else $('aviso').textContent = '';
+  marca();
+}
+function grafica(e) {
+  const antes = ecuacion;
+  const pon = t => { ['c','P','S'].forEach(o => api.deleteObject(o)); return api.evalCommand('S: ' + t) && api.exists('S'); };
+  const ok = pon(e);
+  if (ok) ecuacion = e; else if (antes) pon(antes);
+  if (api.exists('S')) { api.setColor('S', 30, 140, 200); api.setFilling('S', .45); api.setLabelVisible('S', false); }
+  $('ec').value = e;
+  corta();
+  if (!ok) $('aviso').textContent = 'No pude graficar esa ecuación. Revisa la escritura, por ejemplo: z = x^2 - y^2';
+}
+$('superficies').innerHTML = S.map(s => `<button type="button">${s[0]}</button>`).join('');
+document.querySelectorAll('#superficies button').forEach((b,i) => b.onclick = () => api && grafica(S[i][1]));
+document.querySelectorAll('#cortes button').forEach(b => b.onclick = () => { if (!api) return; eje = b.dataset.c; corta(); });
+$('formulario').onsubmit = ev => { ev.preventDefault(); if (api && $('ec').value.trim()) grafica($('ec').value.trim()); };
+$('k').oninput = () => { api.setValue('k', +$('k').value); marca(); };
+const VISTA = { x:'(-1,0,0)', y:'(0,1,0)', z:'(0,0,-1)' };
+$('frente').onclick = () => api.evalCommand(`SetViewDirection(Vector(${VISTA[eje]}))`);
+$('perspectiva').onclick = () => api.evalCommand('SetViewDirection()');
+
+function inicia(a) {
+  api = a;
+  api.setErrorDialogsActive(false);
+  api.setPerspective('T');
+  api.setSize($('marco').clientWidth, $('marco').clientHeight);
+  api.evalCommand('k = 1'); api.setVisible('k', false);
+  grafica(S[0][1]);
+}
+if (window.GGBApplet) {
+  new GGBApplet({ appName:'3d', id:'ggbApplet', width:$('marco').clientWidth, height:$('marco').clientHeight,
+    showToolBar:false, showMenuBar:false, showAlgebraInput:false, perspective:'T', enableShiftDragZoom:true,
+    showResetIcon:false, language:'es', appletOnLoad:inicia }, true).inject('ggb');
+  addEventListener('resize', () => api && api.setSize($('marco').clientWidth, $('marco').clientHeight));
+} else $('aviso').textContent = 'No se pudo cargar GeoGebra. Revisa la conexión a internet.';
+</script>
+</body>
+</html>
