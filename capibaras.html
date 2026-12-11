@@ -64,9 +64,11 @@ Object.assign(MAT,{
   ojo:{color:'#0f0a07',ru:.1,barniz:1}, brillo:{color:'#ffffff',ru:.3,luz:.5},
   naranja:{color:'#ff8a1c',ru:.45,barniz:.4}, hoja:{color:'#3fae4a',ru:.6}, tallo:{color:'#6b4a2a',ru:.8},
   pasto:{color:'#4b7a30',ru:.75}, pasto2:{color:'#6b9140',ru:.75}, pasto3:{color:'#365f25',ru:.8},
+  coco:{color:'#4f5a34',ru:.55}, escama:{color:'#39432a',ru:.6}, vientre:{color:'#a6a072',ru:.7},
+  ojoCoco:{color:'#d9b42a',ru:.2,barniz:.8}, diente:{color:'#f2eedd',ru:.4},
   agua:{color:'#2a8fbf',a:.75,ru:.08,barniz:.6}, espuma:{color:'#e9fbff',a:.8,ru:.6},
 });
-const LISTA=['pelo','nariz','oreja','pies','fosa','ojo','brillo','naranja','hoja','tallo','pasto','pasto2','pasto3','agua','espuma'];
+const LISTA=['pelo','nariz','oreja','pies','fosa','ojo','brillo','naranja','hoja','tallo','pasto','pasto2','pasto3','coco','escama','vientre','ojoCoco','diente','agua','espuma'];
 
 /* Números al azar, pero siempre los mismos */
 let semilla=7;
@@ -164,6 +166,49 @@ function echada(P, M, ojos='cerrados') {
   for (const s of [1,-1]) { forma(P.pies,M,[.45,s*.17,.03],[.08,.065,.03],2.2,I3,.7); forma(P.pelo,M,[-.28,s*.27,.15],[.24,.1,.14],2,I3,1.1); }
 }
 
+/* Una forma alargada que va del punto a al punto b */
+function tramo(g, M, a, b, r, fino=.8) {
+  const d=resta(b,a), l=largo(d), th=Math.acos(Math.max(-1,Math.min(1,d[2]/l))), yaw=Math.atan2(d[1],d[0]);
+  forma(g,M,a.map((x,i)=>(x+b[i])/2),[r,r,l/2+r*.5],2,mul(rotZ(yaw),rotY(th)),fino);
+}
+/* Pata del yacaré: hombro, codo y mano con cuatro dedos hacia afuera */
+function pataCoco(g, M, h, c, m, r, s) {
+  tramo(g,M,h,c,r); tramo(g,M,c,m,r*.85);
+  forma(g,M,[m[0],m[1],m[2]+.004],[.05,.045,.018],2,I3,.6);
+  for (let k=0;k<4;k++) { const a=(k-1.5)*.38+s*.35, p=[m[0]+.07*Math.cos(a),m[1]+.07*Math.sin(a),.012]; tramo(g,M,m,p,.012,.5); }
+}
+/* Yacaré (pariente sudamericano de los cocodrilos), de unos 2,5 m, mirando hacia +x */
+const RC=[.62,.34,.16], ZC=.17;
+const lomoCoco=(x,y)=>ZC+RC[2]*Math.pow(Math.max(0,1-Math.pow(Math.abs(x/RC[0]),2.5)-Math.pow(Math.abs(y/RC[1]),2.5)),1/2.5);
+function cocodrilo(P, M) {
+  const C=P.coco;
+  forma(C,M,[0,0,ZC],RC,2.5,I3,1.6);
+  forma(P.vientre,M,[0,0,.1],[.6,.31,.09],2.5,I3,1.2);
+  forma(C,M,[.62,0,.15],[.28,.25,.12],2.3,I3,1.2);
+  forma(C,M,[.88,0,.14],[.2,.17,.1],2.5,I3,1.2);
+  forma(C,M,[1.13,0,.12],[.23,.12,.07],2.4,I3,1.2);
+  forma(C,M,[1.38,0,.1],[.12,.09,.055],2.4,I3,1);
+  forma(C,M,[1.45,0,.145],[.04,.05,.025],2,I3,.6);
+  for (const s of [1,-1]) {
+    forma(C,M,[.86,s*.085,.225],[.05,.042,.045],2,I3,.8);
+    forma(P.ojoCoco,M,[.89,s*.09,.255],[.024,.022,.022],2,I3,.7);
+    forma(P.fosa,M,[.912,s*.097,.26],[.004,.008,.016],2,I3,.5);
+    for (let k=0;k<8;k++) forma(P.diente,M,[1.0+k*.06,s*(.108-k*.005),.062],[.007,.007,.016],2,I3,.4);
+    pataCoco(C,M,[.42,s*.24,.15],[.5,s*.44,.07],[.56,s*.47,.016],.055,s);
+    pataCoco(C,M,[-.42,s*.26,.16],[-.4,s*.5,.08],[-.33,s*.54,.016],.065,s);
+  }
+  /* escamas del lomo */
+  for (let x=-.45;x<.47;x+=.1) for (const y of [-.18,-.08,.08,.18]) forma(P.escama,M,[x,y,lomoCoco(x,y)-.004],[.035,.025,.022],2,I3,.5);
+  /* cola: segmentos cada vez más delgados, con una leve curva */
+  const N=14;
+  for (let i=0;i<N;i++) {
+    const t=i/(N-1), x=-.5-t*1.15, y=.14*Math.sin(t*2.5)*t, rz=.11*(1-t)+.025, ry=.19*(1-t)+.03;
+    forma(C,M,[x,y,rz+.005],[.12,ry,rz],2.2,I3,.9);
+    if (i<N-4) for (const s of [1,-1]) forma(P.escama,M,[x,y+s*ry*.4,2*rz],[.03,.015,.025],2,I3,.5);
+    else forma(P.escama,M,[x,y,2*rz+.004],[.03,.012,.022],2,I3,.5);
+  }
+}
+
 /* Cada pose dibuja la capibara en el marco M (suelo en z = 0) */
 const POSES=[
  { nombre:'De pie', texto:'La capibara es el roedor más grande del mundo: una adulta mide cerca de 1,2 metros de largo y pesa unos 50 kilos.',
@@ -218,6 +263,11 @@ const POSES=[
      echada(P,M,'abiertos');
      dePie(P,compone(M,marco([-.1,0,.54],rotZ(.35),.42)));
    }},
+ { nombre:'Sobre un cocodrilo', mesa:.62, texto:'En el Pantanal, en Sudamérica, a veces se ve a capibaras descansando sobre yacarés, parientes de los cocodrilos que viven en los mismos humedales.',
+   dibuja:(P,M)=>{
+     cocodrilo(P,M);
+     echada(P,compone(M,marco([-.02,0,lomoCoco(0,0)-.04],rotZ(.08),.68)),'abiertos');
+   }},
 ];
 
 /* ---------- Modelo GLB ---------- */
@@ -228,7 +278,7 @@ function modelo() {
   const caja=[[1/0,-1/0],[1/0,-1/0],[1/0,-1/0]];
   for (const g of Object.values(P)) for (const p of g.pos) p.forEach((x,i)=>{ caja[i][0]=Math.min(caja[i][0],x); caja[i][1]=Math.max(caja[i][1],x); });
   /* el agua va al final para que se vea la capibara a través de ella */
-  return glb(LISTA.map(k=>P[k]),ESCALA[est.t],caja);
+  return glb(LISTA.map(k=>P[k]),ESCALA[est.t]*(est.t==='mesa'&&POSES[est.p].mesa||1),caja);
 }
 
 /* ---------- Página ---------- */
