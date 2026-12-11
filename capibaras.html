@@ -57,13 +57,36 @@
 <script>
 "use strict";
 /* ---------- Colores de la capibara ---------- */
+/* el pelaje usa una textura (pelos cortos, lomo más oscuro y vientre más claro); el resto, colores lisos */
 Object.assign(MAT,{
-  pelo:{color:'#a5714a',ru:.85}, lomo:{color:'#8f5f3c',ru:.9}, hocico:{color:'#6b4430',ru:.75},
-  oreja:{color:'#6e4630',ru:.8}, pies:{color:'#4a2f22',ru:.8}, fosa:{color:'#1a110c',ru:.6},
-  ojo:{color:'#16100c',ru:.12,barniz:1}, brillo:{color:'#ffffff',ru:.3,luz:.7}, rubor:{color:'#f0a08f',ru:.9},
+  pelo:{color:'#ffffff',ru:.95,textura:true},
+  nariz:{color:'#2b201a',ru:.55}, oreja:{color:'#3d2a20',ru:.8}, pies:{color:'#33251d',ru:.8}, fosa:{color:'#0d0907',ru:.6},
+  ojo:{color:'#0f0a07',ru:.1,barniz:1}, brillo:{color:'#ffffff',ru:.3,luz:.5},
   naranja:{color:'#ff8a1c',ru:.45,barniz:.4}, hoja:{color:'#3fae4a',ru:.6}, tallo:{color:'#6b4a2a',ru:.8},
-  agua:{color:'#2fa3dc',a:.72,ru:.08,barniz:.6}, espuma:{color:'#e9fbff',a:.8,ru:.6},
+  pasto:{color:'#4b7a30',ru:.75}, pasto2:{color:'#6b9140',ru:.75}, pasto3:{color:'#365f25',ru:.8},
+  agua:{color:'#2a8fbf',a:.75,ru:.08,barniz:.6}, espuma:{color:'#e9fbff',a:.8,ru:.6},
 });
+const LISTA=['pelo','nariz','oreja','pies','fosa','ojo','brillo','naranja','hoja','tallo','pasto','pasto2','pasto3','agua','espuma'];
+
+/* Números al azar, pero siempre los mismos */
+let semilla=7;
+const azar=()=>(semilla=(semilla*16807)%2147483647)/2147483647;
+
+function texturaPelo() {
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const x=c.getContext('2d'), g=x.createLinearGradient(0,0,0,512);
+  [[0,'#57402f'],[.22,'#6e4e33'],[.45,'#85603d'],[.7,'#97714b'],[1,'#a8875f']].forEach(([t,h])=>g.addColorStop(t,h));
+  x.fillStyle=g; x.fillRect(0,0,512,512);
+  semilla=11;
+  for (let i=0;i<26000;i++) {
+    const px=azar()*512, py=azar()*512, l=9+azar()*12, a=(azar()-.5)*.35, claro=azar()<.5;
+    x.strokeStyle=claro?`rgba(225,190,140,${.04+azar()*.06})`:`rgba(40,24,12,${.05+azar()*.08})`;
+    x.lineWidth=.6+azar()*.7;
+    x.beginPath(); x.moveTo(px,py); x.lineTo(px+Math.sin(a)*l,py+Math.cos(a)*l); x.stroke();
+  }
+  return Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]),t=>t.charCodeAt(0));
+}
+pngDegradado=texturaPelo();   /* reemplaza la textura que ra.js pone en cada modelo */
 
 /* ---------- Giros y marcos: coordenadas (x, y, z), z hacia arriba; la capibara mira hacia +x ---------- */
 const I3=[[1,0,0],[0,1,0],[0,0,1]];
@@ -75,112 +98,137 @@ const apl=(A,p)=>A.map(r=>r[0]*p[0]+r[1]*p[1]+r[2]*p[2]);
 const marco=(t,R=I3,s=1)=>({t,R,s});
 const enMarco=(M,p)=>apl(M.R,p).map((x,i)=>x*M.s+M.t[i]);
 const compone=(P,H)=>({t:enMarco(P,H.t),R:mul(P.R,H.R),s:P.s*H.s});
+const suma=(a,b)=>a.map((x,i)=>x+b[i]);
 
 /* Punto de la superficie de una forma redondeada (radios r, exponente p) en la dirección d */
 const sobre=(r,p,d)=>{ d=unit(d); const t=Math.pow(d.reduce((s,x,i)=>s+Math.pow(Math.abs(x/r[i]),p),0),-1/p); return d.map(x=>x*t); };
 
 /* Forma redondeada: elipsoide (p = 2) o más cuadrada (p > 2), con centro c y giro R dentro del marco M */
-function forma(g, M, c, r, p=2, R=I3, fino=1) {
+/* tono: parte de la textura que usa (0 = lomo oscuro, 1 = vientre claro) */
+function forma(g, M, c, r, p=2, R=I3, fino=1, tono=[0,1]) {
   const A=Math.round(14*fino), B=Math.round(24*fino), base=g.pos.length;
   for (let i=0;i<=A;i++) for (let j=0;j<=B;j++) {
     const u=Math.PI*i/A, w=TAU*j/B, q=sobre(r,p,[Math.sin(u)*Math.cos(w),Math.sin(u)*Math.sin(w),Math.cos(u)]);
     const n=unit(q.map((x,k)=>Math.sign(x)*Math.pow(Math.abs(x/r[k]),p-1)/r[k]));
-    g.pos.push(enMarco(M,apl(R,q).map((x,k)=>x+c[k]))); g.nor.push(apl(M.R,apl(R,n)));
+    g.pos.push(enMarco(M,apl(R,q).map((x,k)=>x+c[k]))); g.nor.push(apl(M.R,apl(R,n))); g.uv.push([j/B,tono[0]+(tono[1]-tono[0])*i/A]);
   }
   for (let i=0;i<A;i++) for (let j=0;j<B;j++) { const a=base+i*(B+1)+j, b=a+B+1; g.idx.push(a,b,b+1, a,b+1,a+1); }
 }
 
 /* ---------- La capibara ---------- */
-const CRANEO=[.26,.17,.18], BOCA=[.17,.155,.165];
+/* Cabeza grande y cuadrada, hocico alto, ojos y orejas pequeños y arriba */
+const CRANEO=[.22,.14,.16], C0=[0,0,.02], BOCA=[.17,.13,.15], B0=[.15,0,-.02];
 function cabeza(P, M, ojos) {
-  forma(P.pelo,M,[0,0,.02],CRANEO,2.3);
-  forma(P.pelo,M,[.16,0,-.03],BOCA,2.8);
-  const nariz=sobre(BOCA,2.8,[1,0,.35]).map((x,i)=>x+[.16,0,-.03][i]);
-  forma(P.hocico,M,[nariz[0]-.012,0,nariz[2]-.01],[.03,.1,.065],2.4);
+  forma(P.pelo,M,C0,CRANEO,2.3,I3,1.2);
+  forma(P.pelo,M,B0,BOCA,3,I3,1.2);
+  for (const s of [1,-1]) forma(P.pelo,M,[.03,s*.075,-.07],[.13,.07,.1],2,I3,.9);   /* mejillas */
+  const n=suma(sobre(BOCA,3,[1,0,.55]),B0);
+  forma(P.nariz,M,[n[0]-.008,0,n[2]-.012],[.026,.078,.05],2.6,I3,.9);
+  forma(P.fosa,M,[n[0]-.004,0,n[2]-.075],[.012,.008,.035]);   /* labio partido */
   for (const s of [1,-1]) {
-    forma(P.fosa,M,[nariz[0]+.012,s*.042,nariz[2]+.012],[.012,.02,.011]);
-    const o=sobre(CRANEO,2.3,[.42,s*.78,.5]).map((x,i)=>x+[0,0,.02][i]);
-    if (ojos==='cerrados') forma(P.fosa,M,o,[.04,.016,.008],2,rotX(s*.35));
-    else { forma(P.ojo,M,o,[.034,.03,.034]); forma(P.brillo,M,[o[0]+.017,o[1]+s*.022,o[2]+.016],[.011,.008,.011]); }
-    const e=sobre(CRANEO,2.3,[-.5,s*.55,.75]).map((x,i)=>x+[0,0,.02][i]);
-    forma(P.oreja,M,e,[.04,.05,.062],2,rotX(-s*.35));
-    const b=sobre(BOCA,2.8,[.25,s*1,-.1]).map((x,i)=>x+[.16,0,-.03][i]);
-    forma(P.rubor,M,[b[0],b[1]-s*.004,b[2]],[.045,.01,.03],2);
+    forma(P.fosa,M,[n[0]+.014,s*.036,n[2]+.006],[.008,.018,.008],2,rotZ(s*.5),.7);
+    const o=suma(sobre(CRANEO,2.3,[.25,s*.72,.68]),C0);
+    if (ojos==='cerrados') forma(P.fosa,M,o,[.03,.012,.006],2,rotX(s*.6),.7);
+    else { forma(P.ojo,M,o,[.024,.022,.022],2,I3,.8); forma(P.brillo,M,[o[0]+.012,o[1]+s*.016,o[2]+.01],[.006,.005,.006],2,I3,.5); }
+    const e=suma(sobre(CRANEO,2.3,[-.6,s*.5,.65]),C0);
+    forma(P.oreja,M,e,[.028,.035,.044],2,rotX(-s*.4),.8);
   }
 }
 /* Una pata: de la cadera c (arriba) al pie f (en el suelo) */
 function pata(P, M, c, f, grosor, largoPie) {
   const d=resta(c,f), l=largo(d), m=c.map((x,i)=>(x+f[i])/2), inc=Math.atan2(d[0],d[2]);
-  forma(P.pelo,M,[m[0],m[1],m[2]],[grosor,grosor,l/2+grosor*.4],2,rotY(inc),.7);
-  forma(P.pies,M,[f[0]+largoPie*.35,f[1],f[2]+.03],[largoPie,grosor*.92,.034],2.2,I3,.7);
+  forma(P.pelo,M,m,[grosor,grosor,l/2+grosor*.4],2,rotY(inc),.8,[.1,.35]);
+  forma(P.pies,M,[f[0]+largoPie*.35,f[1],f[2]+.028],[largoPie,grosor*.9,.03],2.2,I3,.7);
+}
+/* Cuerpo en forma de barril, con el anca alta y redonda */
+function cuerpoDePie(P, M) {
+  forma(P.pelo,compone(M,marco([0,0,.42],rotY(.05))),[0,0,0],[.6,.34,.3],2.3,I3,1.8);
+  forma(P.pelo,M,[-.32,0,.47],[.3,.3,.29],2,I3,1.4);
+  forma(P.pelo,M,[.36,0,.4],[.26,.26,.27],2,I3,1.4);
+  for (const s of [1,-1]) {
+    pata(P,M,[.38,s*.16,.28],[.41,s*.16,0],.075,.07);
+    pata(P,M,[-.35,s*.2,.3],[-.31,s*.2,0],.09,.08);
+    forma(P.pelo,M,[-.3,s*.19,.36],[.23,.12,.19],2,I3,1.1);
+  }
+}
+function dePie(P, M) {
+  cuerpoDePie(P,M);
+  forma(P.pelo,M,[.56,0,.5],[.18,.17,.2],2,rotY(-.4),1.2);
+  cabeza(P,compone(M,marco([.74,0,.58],rotY(.35))),'abiertos');
+}
+function echada(P, M, ojos='cerrados') {
+  forma(P.pelo,M,[0,0,.28],[.6,.36,.28],2.3,I3,1.8);
+  forma(P.pelo,M,[-.32,0,.3],[.3,.32,.27],2,I3,1.4);
+  forma(P.pelo,M,[.5,0,.34],[.18,.19,.19],2,I3,1.2);
+  cabeza(P,compone(M,marco([.7,0,.36],rotY(.12))),ojos);
+  for (const s of [1,-1]) { forma(P.pies,M,[.45,s*.17,.03],[.08,.065,.03],2.2,I3,.7); forma(P.pelo,M,[-.28,s*.27,.15],[.24,.1,.14],2,I3,1.1); }
 }
 
 /* Cada pose dibuja la capibara en el marco M (suelo en z = 0) */
 const POSES=[
  { nombre:'De pie', texto:'La capibara es el roedor más grande del mundo: una adulta mide cerca de 1,2 metros de largo y pesa unos 50 kilos.',
+   dibuja:dePie },
+ { nombre:'Comiendo pasto', texto:'Es herbívora: come sobre todo pastos y plantas acuáticas, unos 3 kilos al día.',
    dibuja:(P,M)=>{
-     const C=compone(M,marco([0,0,.44],rotY(.04)));
-     forma(P.pelo,C,[0,0,0],[.56,.34,.32],2.4,I3,1.6);
-     forma(P.pelo,M,[.42,0,.56],[.2,.21,.22],2,I3,1.2);
-     cabeza(P,compone(M,marco([.66,0,.68],rotY(.3))),'abiertos');
-     for (const s of [1,-1]) { pata(P,M,[.32,s*.18,.3],[.34,s*.18,0],.088,.075); pata(P,M,[-.33,s*.21,.32],[-.3,s*.21,0],.105,.085); forma(P.pelo,M,[-.3,s*.2,.4],[.22,.12,.2],2,I3,1.1); }
+     cuerpoDePie(P,M);
+     forma(P.pelo,M,[.6,0,.4],[.19,.17,.21],2,rotY(.7),1.2);
+     cabeza(P,compone(M,marco([.8,0,.3],rotY(1.05))),'abiertos');
+     semilla=3;
+     const mata=(cx,cy,n,rad)=>{ for (let i=0;i<n;i++) {
+       const a=azar()*TAU, r=rad*Math.sqrt(azar()), h=.06+azar()*.1, t=(azar()-.5)*.7;
+       const R=mul(rotZ(azar()*TAU),rotY(t)), base=[cx+r*Math.cos(a),cy+r*Math.sin(a),0];
+       forma(P[['pasto','pasto2','pasto3'][i%3]],M,suma(base,apl(R,[0,0,h/2])),[.011,.0035,h/2],2,R,.35);
+     } };
+     mata(.95,0,70,.3); mata(1.15,.32,30,.14); mata(.7,-.38,30,.14); mata(-.1,.45,25,.12); mata(1.25,-.2,25,.12);
    }},
  { nombre:'Sentada', texto:'Se sienta sobre sus patas traseras, como un perro, para descansar y mirar a su alrededor.',
    dibuja:(P,M)=>{
-     const C=compone(M,marco([-.1,0,.5],rotY(-.6)));
-     forma(P.pelo,C,[0,0,0],[.5,.33,.32],2.4,I3,1.6);
-     forma(P.pelo,M,[.26,0,.86],[.18,.19,.22],2,I3,1.2);
-     cabeza(P,compone(M,marco([.45,0,1.03],rotY(.18))),'abiertos');
+     forma(P.pelo,compone(M,marco([-.12,0,.46],rotY(-.6))),[0,0,0],[.52,.33,.3],2.3,I3,1.8);
+     forma(P.pelo,M,[.24,0,.78],[.17,.17,.2],2,I3,1.2);
+     cabeza(P,compone(M,marco([.42,0,.9],rotY(.25))),'abiertos');
      for (const s of [1,-1]) {
-       forma(P.pelo,M,[-.3,s*.21,.22],[.25,.12,.21],2,I3,1.1);
-       forma(P.pies,M,[-.1,s*.24,.035],[.14,.07,.04],2.2,I3,.7);
-       pata(P,M,[.24,s*.15,.6],[.27,s*.15,0],.08,.075);
+       forma(P.pelo,M,[-.32,s*.2,.2],[.26,.12,.2],2,I3,1.1);
+       forma(P.pies,M,[-.1,s*.23,.028],[.12,.065,.03],2.2,I3,.7);
+       pata(P,M,[.22,s*.15,.55],[.26,s*.15,0],.072,.07);
      }
    }},
  { nombre:'Echada', texto:'Pasan gran parte del día echadas y tranquilas. Duermen a ratos cortos, muchas veces cerca del agua.',
-   dibuja:(P,M)=>{
-     forma(P.pelo,M,[0,0,.3],[.56,.35,.3],2.4,I3,1.6);
-     forma(P.pelo,M,[.42,0,.36],[.18,.2,.2],2,I3,1.2);
-     cabeza(P,compone(M,marco([.64,0,.38],rotY(.06))),'cerrados');
-     for (const s of [1,-1]) { forma(P.pies,M,[.42,s*.17,.035],[.09,.07,.035],2.2,I3,.7); forma(P.pelo,M,[-.28,s*.26,.17],[.22,.1,.15],2,I3,1.1); }
-   }},
+   dibuja:(P,M)=>echada(P,M) },
  { nombre:'Con naranja', texto:'En algunos zoológicos les ponen fruta en la cabeza y la capibara se queda quieta, muy tranquila.',
    dibuja:(P,M)=>{
-     POSES[2].dibuja(P,M);
-     const H=compone(M,marco([.64,0,.38],rotY(.06))), top=enMarco(H,[-.02,0,.2]);
+     echada(P,M);
+     const top=enMarco(compone(M,marco([.7,0,.36],rotY(.12))),[-.03,0,.18]);
      forma(P.naranja,M,[top[0],0,top[2]+.085],[.1,.1,.092],2,I3,1.2);
      forma(P.tallo,M,[top[0],0,top[2]+.18],[.01,.01,.018]);
      forma(P.hoja,M,[top[0]+.035,.01,top[2]+.19],[.05,.022,.006],2,rotY(-.35));
    }},
  { nombre:'Nadando', texto:'Es una gran nadadora: tiene membranas entre los dedos y puede quedarse bajo el agua hasta cinco minutos.',
    dibuja:(P,M)=>{
-     const B=compone(M,marco([0,0,-.27]));
-     POSES[0].dibuja(P,B);
-     const z=.24, n=72, a=P.agua, b0=a.pos.length;
+     dePie(P,compone(M,marco([0,0,-.25])));
+     const z=.22, n=72, a=P.agua, b0=a.pos.length;
      a.pos.push([.1,0,z]); a.nor.push([0,0,1]);
      for (let j=0;j<=n;j++) { const w=TAU*j/n; a.pos.push([.1+1.3*Math.cos(w),1.05*Math.sin(w),z]); a.nor.push([0,0,1]); if (j) a.idx.push(b0,b0+j,b0+j+1); }
-     for (const [rx,ry] of [[.66,.4],[.82,.55]]) {
-       const pts=[]; for (let j=0;j<64;j++) { const w=TAU*j/64; pts.push([.05+rx*Math.cos(w),ry*Math.sin(w),z+.003]); }
-       tubo(P.espuma,pts,true,.009,E3[2],6);
+     for (const [rx,ry] of [[.7,.42],[.86,.56]]) {
+       const pts=[]; for (let j=0;j<64;j++) { const w=TAU*j/64; pts.push([.08+rx*Math.cos(w),ry*Math.sin(w),z+.003]); }
+       tubo(P.espuma,pts,true,.008,E3[2],6);
      }
    }},
  { nombre:'Con su cría', texto:'Las crías nacen con pelo y los ojos abiertos, y a veces se suben al lomo de la mamá.',
    dibuja:(P,M)=>{
-     POSES[2].dibuja(P,M);
-     POSES[0].dibuja(P,compone(M,marco([-.08,0,.555],rotZ(.35),.42)));
+     echada(P,M,'abiertos');
+     dePie(P,compone(M,marco([-.1,0,.54],rotZ(.35),.42)));
    }},
 ];
 
 /* ---------- Modelo GLB ---------- */
 const ESCALA={mesa:.2,real:.75};
 function modelo() {
-  const nombres=Object.keys(MAT).filter(k=>['pelo','lomo','hocico','oreja','pies','fosa','ojo','brillo','rubor','naranja','hoja','tallo','agua','espuma'].includes(k));
-  const P=Object.fromEntries(nombres.map(k=>[k,pieza(k)]));
+  const P=Object.fromEntries(LISTA.map(k=>[k,pieza(k)]));
   POSES[est.p].dibuja(P,marco([0,0,0]));
   const caja=[[1/0,-1/0],[1/0,-1/0],[1/0,-1/0]];
   for (const g of Object.values(P)) for (const p of g.pos) p.forEach((x,i)=>{ caja[i][0]=Math.min(caja[i][0],x); caja[i][1]=Math.max(caja[i][1],x); });
   /* el agua va al final para que se vea la capibara a través de ella */
-  return glb([...nombres.filter(k=>k!=='agua'&&k!=='espuma'),'agua','espuma'].map(k=>P[k]),ESCALA[est.t],caja);
+  return glb(LISTA.map(k=>P[k]),ESCALA[est.t],caja);
 }
 
 /* ---------- Página ---------- */
